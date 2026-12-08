@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use polars_defs::join::JoinType;
+use polars_defs::join::{JoinType, MaintainOrderJoin};
 
 use super::*;
 
@@ -368,4 +368,59 @@ fn test_cse_prune_scan_filter_difference() -> PolarsResult<()> {
     assert!(predicate_at_scan(q));
 
     Ok(())
+}
+
+#[test]
+fn test_optimize_plan_shares_subplan_in_deep_diamond() {
+    // Lowering recurses once per stage, so give it more stack than the default test thread.
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| -> PolarsResult<()> {
+            let mut lf = df![
+                "idx" => [0i64, 1, 2],
+                "x" => [1i64, 2, 3],
+            ]?
+            .lazy();
+
+            // Without `optimize_plan` the plan has 2^24 paths, so this only finishes if it is shared.
+            for _ in 0..24 {
+                let right = lf
+                    .clone()
+                    .select([col("idx"), (col("x") + lit(1)).alias("y")]);
+                lf = lf
+                    .join(
+                        right,
+                        [col("idx")],
+                        [col("idx")],
+                        JoinArgs::new(JoinType::Left).with_maintain_order(MaintainOrderJoin::Left),
+                    )?
+                    .select([col("idx"), (col("x") + col("y")).alias("x")])
+                    .optimize_plan()?;
+            }
+
+            assert_eq!(lf.collect_schema()?.len(), 2);
+            Ok(())
+        })
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn test_dsl_iter_visits_shared_cache_once() {
+    let mut lf = df!["a" => [1i64]].unwrap().lazy().cache();
+    for _ in 0..40 {
+        lf = concat_lf_horizontal(
+            [
+                lf.clone().select([col("a")]),
+                lf.select([col("a").alias("b")]),
+            ],
+            HConcatOptions::default(),
+        )
+        .unwrap()
+        .cache();
+    }
+    // Walking every path would take 2^40 steps.
+    assert!((&lf.logical_plan).into_iter().count() < 1000);
 }

@@ -42,6 +42,7 @@ use polars_plan::plans::ExecutionHooks;
 use polars_plan::prelude::ir_plan_to_description;
 use polars_utils::pl_str::PlSmallStr;
 use polars_utils::slice_enum::Slice;
+use polars_utils::unique_id::UniqueId;
 
 use crate::frame::cached_arenas::CachedArena;
 use crate::prelude::*;
@@ -523,6 +524,39 @@ impl LazyFrame {
         expr_arena: &mut Arena<AExpr>,
     ) -> PolarsResult<Node> {
         self.optimize_with_scratch(lp_arena, expr_arena, &mut vec![])
+    }
+
+    /// Lower the plan to IR now and return a `LazyFrame` that shares the lowered subplan.
+    ///
+    /// Errors that lowering would raise (schema, type checks) surface here. The returned frame
+    /// is a shared boundary: however many times it is referenced by later operations, it is
+    /// lowered once. This keeps the cost of resolving plans that reuse a frame many times
+    /// linear in the number of operations instead of in the number of paths through the plan.
+    ///
+    /// Like [`LazyFrame::cache`], the boundary prevents optimizations from crossing it.
+    pub fn optimize_plan(mut self) -> PolarsResult<LazyFrame> {
+        let mut opt_flags = self.opt_state;
+        let (mut lp_arena, mut expr_arena) = self.get_arenas();
+        let node = to_alp(
+            self.logical_plan.clone(),
+            &mut expr_arena,
+            &mut lp_arena,
+            &mut opt_flags,
+        )?;
+
+        let frozen = DslPlan::IR {
+            dsl: Arc::new(self.logical_plan),
+            version: lp_arena.version(),
+            node: Some(node),
+            opt_flags: Some(opt_flags),
+        };
+        let plan = DslPlan::Cache {
+            input: Arc::new(frozen),
+            id: UniqueId::new(),
+        };
+        let out = LazyFrame::from_logical_plan(plan, self.opt_state);
+        out.set_cached_arena(lp_arena, expr_arena);
+        Ok(out)
     }
 
     pub fn to_alp_optimized(mut self) -> PolarsResult<IRPlan> {

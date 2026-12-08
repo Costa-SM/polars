@@ -9,6 +9,7 @@ Miscellaneous
     QueryOptFlags
 
     LazyFrame.cache
+    LazyFrame.optimize_plan
     LazyFrame.collect
     LazyFrame.collect_async
     LazyFrame.collect_schema

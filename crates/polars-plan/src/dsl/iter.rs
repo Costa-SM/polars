@@ -1,3 +1,6 @@
+use polars_utils::aliases::PlHashSet;
+use polars_utils::unique_id::UniqueId;
+
 use super::plan::*;
 
 impl DslPlan {
@@ -66,15 +69,24 @@ impl DslPlan {
 
 pub struct DslPlanIter<'a> {
     stack: Vec<&'a DslPlan>,
+    // A cache shared by several parents is visited once.
+    seen_caches: PlHashSet<UniqueId>,
 }
 
 impl<'a> Iterator for DslPlanIter<'a> {
     type Item = &'a DslPlan;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.stack
-            .pop()
-            .inspect(|next| next.inputs(&mut self.stack))
+        loop {
+            let next = self.stack.pop()?;
+            if let DslPlan::Cache { id, .. } = next
+                && !self.seen_caches.insert(*id)
+            {
+                continue;
+            }
+            next.inputs(&mut self.stack);
+            return Some(next);
+        }
     }
 }
 
@@ -83,6 +95,9 @@ impl<'a> IntoIterator for &'a DslPlan {
     type IntoIter = DslPlanIter<'a>;
 
     fn into_iter(self) -> Self::IntoIter {
-        DslPlanIter { stack: vec![self] }
+        DslPlanIter {
+            stack: vec![self],
+            seen_caches: Default::default(),
+        }
     }
 }

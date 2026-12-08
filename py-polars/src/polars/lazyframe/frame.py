@@ -4338,6 +4338,31 @@ naive plan: (run LazyFrame.explain(optimized=True) to see the optimized plan)
         """
         return self
 
+    @unstable()
+    def optimize_plan(self) -> LazyFrame:
+        """
+        Resolve the query plan now and return a LazyFrame that shares the resolved plan.
+
+        Errors raised while resolving the plan (for example a missing column) surface
+        here instead of at `collect`. The returned frame is lowered only once, however
+        many times later operations refer to it. This keeps resolving plans that reuse
+        a frame many times (for example repeated self-joins) from slowing down
+        exponentially.
+
+        Like `cache`, the returned frame is a boundary that optimizations do not cross.
+
+        .. warning::
+            This functionality is considered **unstable**. It may be changed
+            at any point without it being considered a breaking change.
+
+        Examples
+        --------
+        >>> lf = pl.LazyFrame({"a": [1, 2, 3]}).select(b=pl.col("a") + 1)
+        >>> lf.optimize_plan().collect_schema()
+        Schema({'b': Int64})
+        """
+        return self._from_pyldf(self._ldf.optimize_plan())
+
     def cache(self) -> LazyFrame:
         """
         Cache the result once the execution of the physical plan hits this node.
@@ -5685,9 +5710,9 @@ naive plan: (run LazyFrame.explain(optimized=True) to see the optimized plan)
         self,
         other: LazyFrame,
         *,
-        left_on: str | None | Expr = None,
-        right_on: str | None | Expr = None,
-        on: str | None | Expr = None,
+        left_on: str | Expr | None = None,
+        right_on: str | Expr | None = None,
+        on: str | Expr | None = None,
         by_left: str | Sequence[str] | None = None,
         by_right: str | Sequence[str] | None = None,
         by: str | Sequence[str] | None = None,
@@ -8612,7 +8637,7 @@ naive plan: (run LazyFrame.explain(optimized=True) to see the optimized plan)
         predicate_pushdown: bool = False,
         projection_pushdown: bool = False,
         slice_pushdown: bool = False,
-        schema: None | SchemaDict = None,
+        schema: SchemaDict | None = None,
         validate_output_schema: bool = True,
         streamable: bool = False,
     ) -> LazyFrame:
@@ -9738,8 +9763,8 @@ naive plan: (run LazyFrame.explain(optimized=True) to see the optimized plan)
 
     def _to_metadata(
         self,
-        columns: None | str | list[str] = None,
-        stats: None | str | list[str] = None,
+        columns: str | list[str] | None = None,
+        stats: str | list[str] | None = None,
     ) -> DataFrame:
         """
         Get all runtime metadata for each column.

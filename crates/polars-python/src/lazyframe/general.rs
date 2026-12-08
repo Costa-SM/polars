@@ -697,6 +697,12 @@ impl PyLazyFrame {
         .into()
     }
 
+    fn optimize_plan(&self, py: Python) -> PyResult<Self> {
+        let ldf = self.ldf.read().clone();
+        let out = py.enter_polars(|| ldf.optimize_plan())?;
+        Ok(out.into())
+    }
+
     fn cache(&self) -> Self {
         let ldf = self.ldf.read().clone();
         ldf.cache().into()
